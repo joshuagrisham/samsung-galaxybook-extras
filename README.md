@@ -9,6 +9,12 @@ The module can be used with any kernel version starting 6.14.0 and higher. If yo
 
 Should you wish to use the driver with a kernel version <= `6.13.x`, there is a [pre-6.14](https://github.com/joshuagrisham/samsung-galaxybook-extras/tree/pre-6.14) branch in this repository which provides the latest copy of the original protytope and additional instructions for how to build and use it.
 
+### If the driver does not seem to load or do anything
+
+- Use the driver that comes with your kernel (6.15 or newer) instead of building it yourself, if you can.
+- Remove any `acpi_osi=` options from your kernel command line. They can hide the Samsung device from Linux ([#68](https://github.com/joshuagrisham/samsung-galaxybook-extras/issues/68)).
+- Check that your device has one of the supported IDs, for example using `ls /sys/bus/acpi/devices/ | grep SAM`.
+
 ## Reporting issues
 
 Additional changes are not planned to the driver from this repository, but instead I will focus only on adding additional devices and fixing issues in the mainline driver.
@@ -33,31 +39,54 @@ sudo udevadm trigger
 
 ### Sound from the speakers (enabling speaker amps)
 
-On most of these devices, the speaker amps are not enabled by default and require a quirk which dynamically enables them during audio playback. I have added this as a patch which covers many of the existing 2-speaker and 4-speaker models.
+On most of these devices, the speaker amps are not enabled by default and need support in the kernel's sound driver. There are two different types of hardware, so first find your subsystem ID:
 
-The original patch that solidified current support can be found [here](https://lore.kernel.org/linux-sound/20240909193000.838815-1-josh@joshuagrisham.com/) and additional device IDs have been added to the `alc269_fixup_tbl` quirk table since this patch was introduced. See here for a LOT more information and background to this: https://github.com/thesofproject/linux/issues/4055
+```sh
+grep Subsystem /proc/asound/card*/codec*
+```
 
-If you have a device which does not get any sound through the speakers and your device is not currently part of the quirk table, support can be added by adding your device ID to the quirk table. An easy way to test if your speaker works with the existing 2-amp or 4-amp models is as follows:
+| Type | Typical models | Kernel support |
+| --- | --- | --- |
+| Amps that are part of the ALC298 codec | Galaxy Book2 Pro, Book3 Pro, Book3 Ultra | 6.11.3 and newer, more IDs added since |
+| Separate MAX98390 amps | Galaxy Book4 Pro and Ultra, Book5 Pro, Book2 Pro SE | 7.5 and newer |
+
+In both cases, the ID of your device must also be in the `alc269_fixup_tbl` quirk table in [alc269.c](https://web.git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/sound/hda/codecs/realtek/alc269.c). If it is not there, then you can test if one of the existing models works, and we can get your ID added.
+
+#### Models with ALC298 amps
+
+Most of these devices use Sound Open Firmware (SOF). Check this with `lsmod | grep snd_sof`; if there is any output, then set the model like this:
 
 ```sh
 # Force using alc298-samsung-amp-v2-2-amps model
-sudo tee /etc/modprobe.d/audio-fix.conf <<< 'options snd-hda-intel model=alc298-samsung-amp-v2-2-amps'
+sudo tee /etc/modprobe.d/audio-fix.conf <<< 'options snd-sof-intel-hda-generic hda_model=alc298-samsung-amp-v2-2-amps'
 
 # OR, force using alc298-samsung-amp-v2-4-amps model
-sudo tee /etc/modprobe.d/audio-fix.conf <<< 'options snd-hda-intel model=alc298-samsung-amp-v2-4-amps'
+sudo tee /etc/modprobe.d/audio-fix.conf <<< 'options snd-sof-intel-hda-generic hda_model=alc298-samsung-amp-v2-4-amps'
 ```
 
-After setting one of those (choose either the 2 amp or 4 amp version depending on if your device has 2 or 4 speakers; it should not harm to try both if you are not sure!), then you should power off your device completely, wait at least a few seconds, and then power it on again and see if you are getting sound from the speakers.
+Only if you do **not** use SOF, use `options snd-hda-intel model=...` with the same model names instead. This option has no effect when SOF is used (thanks to [@PsychoPunkSage](https://github.com/PsychoPunkSage) for finding this in [#90](https://github.com/joshuagrisham/samsung-galaxybook-extras/issues/90)). If `modinfo snd-sof-intel-hda-generic` does not list `hda_model`, then your kernel is too old for this test.
 
-If the speakers are now working, then your device ID can be added to the quirk table to use that specific model name (feel free to submit an issue here or in Bugzilla under Drivers/Sound if you are unsure how to proceed with this). Once that change is accepted and merged, then you would be able to remove `/etc/modprobe.d/audio-fix.conf`.
+Choose the 2 amp or 4 amp version depending on if your device has 2 or 4 speakers. Then power off your device completely, wait at least a few seconds, power it on again, and see if you are getting sound from the speakers.
 
-If you still do not have sound from the speakers after testing these two models, you can try any of the various troubleshooting techniques mentioned in the above SOF project issue, included the recommendentations from [my own comment 2349301491 from 13 September 2024](https://github.com/thesofproject/linux/issues/4055#issuecomment-2349301491).
+If the speakers are now working, then your device ID can be added to the quirk table to use that specific model name (feel free to submit an issue here, or in Bugzilla under Drivers/Sound). Once that change is part of your kernel, you can remove `/etc/modprobe.d/audio-fix.conf`.
+
+If you still do not have sound from the speakers, there is a LOT more information in [thesofproject/linux#4055](https://github.com/thesofproject/linux/issues/4055), including the recommendations from [my own comment from 13 September 2024](https://github.com/thesofproject/linux/issues/4055#issuecomment-2349301491). The original patch which added these models can be found [here](https://lore.kernel.org/linux-sound/20240909193000.838815-1-josh@joshuagrisham.com/).
+
+#### Models with MAX98390 amps
+
+The models and verb scripts for ALC298 amps do nothing on these devices, as the amps are separate chips which are connected using I2C. You have this type if `ls /sys/bus/acpi/devices/ | grep MAX98390` gives any output.
+
+- Kernel 7.5 is the first version with support, for `144d:ca08` (Book5 Pro 14") and `144d:c892` (Book4 Pro 360). See [#71](https://github.com/joshuagrisham/samsung-galaxybook-extras/issues/71) for the status of other models.
+- With kernel 7.5 or newer and 4 speakers, you can test another model by using `hda_model=alc298-samsung-max98390-4-amps` in the same way as above.
+- For older kernels, [@Andycodeman](https://github.com/Andycodeman) has a package which works on many of these models: [samsung-galaxy-book-linux-fixes](https://github.com/Andycodeman/samsung-galaxy-book-linux-fixes).
 
 ### Fan speed reporting
 
 I originally included support for fan speed reporting in this driver itself. Since then, I have instead submitted a patch the ACPI core so that all fans which have the `_FST` method will attempt to report their speed using this method even if all of the other ACPI 4.0 fan methods are missing ([see here for more information](https://lore.kernel.org/linux-acpi/20250222094407.9753-1-josh@joshuagrisham.com/)).
 
-This patch will also come with version 6.15 of the kernel, and works well Samsung Galaxy Book series devices. However, many of these devices have a bug in the BIOS which will cause the `_FST` method to throw an exception and speed will still not be correctly reported by the device. The "bug" is that the method is returning a reference to the location of where the speed value can be fetched, instead of the value itself.
+This patch is included in version 6.15 of the kernel and works well with Samsung Galaxy Book series devices. However, many of these devices have a bug in the BIOS which will cause the `_FST` method to throw an exception and speed will still not be correctly reported by the device. The "bug" is that the method is returning a reference to the location of where the speed value can be fetched, instead of the value itself.
+
+**Kernel 7.5 and newer can handle this bug** ([a7205960c890](https://git.kernel.org/torvalds/c/a7205960c890)), so there you should not need to patch anything. The rest of this section is only for older kernels.
 
 I have tried to report this issue to Samsung and did in fact receive the following response back:
 
@@ -71,7 +100,13 @@ Thank you for bringing this issue to our attention and for your detailed explana
 We have forwarded your findings and the suggested BIOS update to our engineering team for further investigation. We will work on resolving this issue and aim to release an update to fix the fan speed bug for the affected devices.
 ```
 
-As of April 2025 I have not heard anything else nor seen any BIOS updates for my device, so I am not sure exactly what or when we can expect anything. However, should you wish to patch your own DSDT so that it works on your device, you will need to find the `_FST` method of your fan device(s) and potentially wrap the return value in a `DerofOf()` function, then rebuild your DSDT and somehow add it as part of your kernel's boot procedure.
+As of April 2025 I had not heard anything else, and the fan code is unchanged in the latest BIOS for my own device (`P14RGF`, from July 2026). To fix this on an older kernel, you can patch your own DSDT: find the `_FST` method of your fan device(s), wrap the value in `DerefOf()`, rebuild the DSDT, and add it as part of your kernel's boot procedure.
+
+A few warnings before you do this:
+
+- **Make a new patched DSDT after every BIOS update, or remove it.** The table contains memory addresses which the BIOS fills in at boot, and they can change with an update.
+- If you load the table from the initramfs, then its OEM revision must be higher than the original, or the kernel will ignore it without any message. Look for `Table Upgrade` in `dmesg` to see that it worked (thanks to [@RandintN](https://github.com/RandintN) for this).
+- Secure Boot usually needs to be turned off, as the kernel does not allow replacing ACPI tables when it is locked down.
 
 Here is a diff of the fix for my own device (the NP950XED):
 
@@ -103,7 +138,32 @@ index 58cc73d..695ad36 100644
 
 For my own testing, I have just built the modified AML file and added it to GRUB in exactly the same way as is documented on [ArchLinux's DSDT wiki page](https://wiki.archlinux.org/title/DSDT#Using_the_AML_with_GRUB).
 
+### Battery missing after booting without the charger (Galaxy Book4)
+
+On some Galaxy Book4 models, the battery and charger are missing in Linux if you turn on the laptop without the charger connected. Turning it on with the charger connected avoids this. See [#117](https://github.com/joshuagrisham/samsung-galaxybook-extras/issues/117) for the explanation and a possible fix.
+
+### Fan stays off in the balanced profile
+
+If the fan does not start and the device gets hot, switch to `performance` and then back to `balanced`. This has been seen after using `low-power` and after a cold boot. See [#95](https://github.com/joshuagrisham/samsung-galaxybook-extras/issues/95) for the status.
+
+### Tablet mode and screen rotation (Galaxy Book5 360 models)
+
+These models need Samsung's own firmware for the Intel sensor hub, which can not be included in `linux-firmware`. You can copy it from your Windows partition:
+
+1. Find the `.bin` file in `/Windows/System32/DriverStore/FileRepository/ishheciextensiontemplate.inf_amd64_*/FwImage/0003/`.
+2. Copy it to `/lib/firmware/intel/ish/ish_lnlm_053dca6a.bin` and reboot. (This name is for the Galaxy Book5 Pro 360.)
+
+This was found by [@melvyn2](https://github.com/melvyn2), who has [a full explanation here](https://dnsense.pub/posts/9-book5-sensor-hub/). [@WaveDevelops](https://github.com/WaveDevelops) has written [steps for Fedora Atomic](https://github.com/joshuagrisham/samsung-galaxybook-extras/issues/57#issuecomment-2755726041), where `/lib/firmware` can not be changed directly.
+
 ## Additional debugging
+
+If something is controlled by Samsung's software in Windows but not by this driver, then a trace of what Samsung's software sends is often the only way to find out how it works. Here is a guide for [how to make a trace in Windows](https://github.com/joshuagrisham/samsung-galaxybook-extras/issues/31#issuecomment-2408983829).
+
+To see more messages from the driver itself in `dmesg`:
+
+```sh
+echo 'module samsung_galaxybook +p' | sudo tee /sys/kernel/debug/dynamic_debug/control
+```
 
 TODO: Add details on how to enable ACPI tracing and/or use eBPF tracing in conjunction with this device. I have tested both options, and both work quite well, though eBPF is a much "cleaner" solution (ACPI debugging can be REALLY verbose!).
 
