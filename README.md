@@ -148,12 +148,34 @@ If the fan does not start and the device gets hot, switch to `performance` and t
 
 ### Tablet mode and screen rotation (Galaxy Book5 360 models)
 
-These models need Samsung's own firmware for the Intel sensor hub, which can not be included in `linux-firmware`. You can copy it from your Windows partition:
+These models need Samsung's own firmware for the Intel sensor hub, which can not be included in `linux-firmware`.
 
-1. Find the `.bin` file in `/Windows/System32/DriverStore/FileRepository/ishheciextensiontemplate.inf_amd64_*/FwImage/0003/`.
-2. Copy it to `/lib/firmware/intel/ish/ish_lnlm_053dca6a.bin` and reboot. (This name is for the Galaxy Book5 Pro 360.)
+1. Get the firmware file, in one of these ways:
+   - **From your Windows partition:** find the `.bin` file in `/Windows/System32/DriverStore/FileRepository/ishheciextensiontemplate.inf_amd64_*/FwImage/0003/`.
+   - **Without Windows:** find your model in [Samsung's download center](https://www.samsung.com/global/galaxybooks-downloadcenter/) and download "Intel Sensor Hub - Motion sensor driver". Extract the file (for example with `7zz x`) and use the `.bin` file in `IshHeciExtensionTemplate/x64/FWImage/0003/`. Do not use the one in the `IshHeci` folder, as that is the generic firmware.
+2. Copy it to `/lib/firmware/intel/ish/` with the right name for your model:
+   - **Galaxy Book5 Pro 360:** `ish_lnlm_053dca6a.bin`
+   - **Galaxy Book5 360 (NP750QHA):** copy it twice, as `ish_lnlm_053dca6a_6552a96d_31c276c4.bin` and `ish_lnlm_053dca6a_6552a96d.bin`
+3. On Ubuntu, run `sudo update-initramfs -u -k all`.
+4. Reboot. `sudo dmesg | grep -i ish` should show that your file was loaded.
 
-This was found by [@melvyn2](https://github.com/melvyn2), who has [a full explanation here](https://dnsense.pub/posts/9-book5-sensor-hub/). [@WaveDevelops](https://github.com/WaveDevelops) has written [steps for Fedora Atomic](https://github.com/joshuagrisham/samsung-galaxybook-extras/issues/57#issuecomment-2755726041), where `/lib/firmware` can not be changed directly.
+The numbers in the names are made from your laptop's vendor, product name and SKU. If these names do not work, this shows the ones for your laptop:
+
+```sh
+python3 - <<'EOF'
+import zlib
+
+def crc(field):
+    text = open(f"/sys/class/dmi/id/{field}").read().strip().upper()
+    return format(zlib.crc32(text.encode()), "08x")
+
+v, p, s = crc("sys_vendor"), crc("product_name"), crc("product_sku")
+print(f"ish_lnlm_{v}_{p}_{s}.bin")
+print(f"ish_lnlm_{v}_{p}.bin")
+EOF
+```
+
+This was found by [@melvyn2](https://github.com/melvyn2), who has [a full explanation here](https://dnsense.pub/posts/9-book5-sensor-hub/). [@WaveDevelops](https://github.com/WaveDevelops) has written [steps for Fedora Atomic](https://github.com/joshuagrisham/samsung-galaxybook-extras/issues/57#issuecomment-2755726041), where `/lib/firmware` can not be changed directly. The names for the NP750QHA and the way without Windows come from [@AffidavitDonda](https://github.com/AffidavitDonda), [@LucaMimmo05](https://github.com/LucaMimmo05) and [@Dilbertpd-1](https://github.com/Dilbertpd-1) in [#113](https://github.com/joshuagrisham/samsung-galaxybook-extras/issues/113).
 
 ## Additional debugging
 
